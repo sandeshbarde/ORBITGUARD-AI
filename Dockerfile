@@ -19,6 +19,7 @@ COPY dashboard/ ./dashboard/
 COPY configs/ ./configs/
 COPY experiments/ ./experiments/
 COPY main.py ./
+COPY test_data.csv ./test_data.csv
 
 EXPOSE 8501
 

@@ -25,7 +25,6 @@ Thumbs.db
 *.key
 
 # Large datasets & raw artifacts
-test_data.csv
 data/raw/
 data/interim/
 data/processed/
