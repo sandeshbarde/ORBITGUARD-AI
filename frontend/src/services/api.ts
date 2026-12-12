@@ -36,7 +36,9 @@ import type {
 } from '../types/mission';
 import { beginClientRequest, finishClientRequest } from './clientMetrics';
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
+const configuredApiBase = (import.meta.env.VITE_API_BASE_URL ?? '').trim();
+const productionApiBase = 'https://orbitguard-backend-kci8.onrender.com';
+const API_BASE = (configuredApiBase || (import.meta.env.PROD ? productionApiBase : '')).replace(/\/+$/, '');
 const API_TIMEOUT_MS = 15_000;
 const MAX_CACHE_ENTRIES = 128;
 const responseCache = new Map<string, { expiresAt: number; value: unknown }>();

@@ -30,7 +30,13 @@ class Settings(BaseSettings):
     app_name: str = "ORBITGUARD AI Backend"
     app_version: str = "0.1.0"
     api_prefix: str = "/api"
-    cors_origins: list[str] = ["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:5173"]
+    cors_origins: list[str] = [
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "https://orbitguard-ai-frontend.vercel.app",
+        "https://orbitguard-ai.onrender.com",
+    ]
     sqlite_db_path: str = "backend/orbitguard_backend.db"
     default_dataset_rel: str = "test_data.csv"
 
