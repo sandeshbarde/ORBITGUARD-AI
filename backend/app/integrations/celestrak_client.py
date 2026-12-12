@@ -67,7 +67,7 @@ def fetch_iss_gp_tle() -> str:
     return _fetch_tle(
         {"CATNR": 25544, "FORMAT": "TLE"},
         "ISS GP",
-        timeout=8.0,
+        timeout=3.0,
     )
 
 
@@ -76,5 +76,5 @@ def fetch_active_gp_tle() -> str:
     return _fetch_tle(
         {"GROUP": "active", "FORMAT": "TLE"},
         "active GP",
-        timeout=8.0,
+        timeout=3.0,
     )

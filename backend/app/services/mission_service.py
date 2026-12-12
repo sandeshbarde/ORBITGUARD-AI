@@ -238,9 +238,18 @@ class MissionService:
                     if not records:
                         raise CelestrakFeedError("CelesTrak ISS GP feed had no valid TLE records.")
                 except CelestrakFeedError as fallback_error:
-                    raise CelestrakFeedError(
-                        f"{active_feed_error} ISS-only fallback also failed: {fallback_error}"
-                    ) from fallback_error
+                    unavailable_snapshot = CatalogueSnapshot(
+                        satellites=tuple(),
+                        fetched_at_utc=datetime.now(timezone.utc),
+                        expires_at_monotonic=time.monotonic() + CATALOGUE_TTL_SECONDS,
+                        source_name="CelesTrak satellite catalogue",
+                        message=(
+                            f"Satellite catalogue unavailable: {active_feed_error} "
+                            f"ISS-only fallback also failed: {fallback_error}"
+                        ),
+                    )
+                    self._snapshot = unavailable_snapshot
+                    return unavailable_snapshot, "UNAVAILABLE", 0
                 source_name = "CelesTrak ISS GP TLE (limited fallback)"
                 message = (
                     "The full active-group feed was unavailable; only current ISS data "

@@ -180,6 +180,36 @@ def test_mission_service_uses_labeled_iss_fallback_when_active_feed_fails(
     assert response["satellites"][0]["norad_id"] == 25544
 
 
+def test_mission_service_returns_explicit_unavailable_when_no_feed_or_cache(
+    monkeypatch: Any, tmp_path: Any,
+) -> None:
+    def fail_active_feed() -> str:
+        raise mission_service_module.CelestrakFeedError("Active feed timed out.")
+
+    def fail_iss_fallback() -> str:
+        raise mission_service_module.CelestrakFeedError("ISS feed timed out.")
+
+    monkeypatch.setattr(
+        mission_service_module, "ACTIVE_TLE_CACHE_PATH", tmp_path / "missing-active.tle"
+    )
+    monkeypatch.setattr(mission_service_module, "fetch_active_gp_tle", fail_active_feed)
+    monkeypatch.setattr(mission_service_module, "fetch_iss_gp_tle", fail_iss_fallback)
+    service = mission_service_module.MissionService()
+
+    response = service.get_satellites(
+        category=None,
+        search=None,
+        limit=10,
+        at_utc=datetime(2026, 12, 11, 6, 0, tzinfo=timezone.utc),
+    )
+
+    assert response["source_status"] == "UNAVAILABLE"
+    assert response["total_available"] == 0
+    assert response["returned"] == 0
+    assert response["satellites"] == []
+    assert "ISS-only fallback also failed" in response["message"]
+
+
 def test_conjunction_api_labels_historical_dataset_without_inventing_tca(
     monkeypatch: Any,
 ) -> None:
