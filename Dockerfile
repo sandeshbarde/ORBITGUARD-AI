@@ -18,7 +18,6 @@ COPY src/ ./src/
 COPY dashboard/ ./dashboard/
 COPY configs/ ./configs/
 COPY experiments/ ./experiments/
-COPY .streamlit/ ./.streamlit/
 COPY main.py ./
 
 EXPOSE 8501
