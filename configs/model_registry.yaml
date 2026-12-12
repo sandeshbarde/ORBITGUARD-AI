@@ -1,0 +1,42 @@
+models:
+  - id: collision-risk
+    name: Collision Risk Prediction
+    description: Predicts collision risk from validated conjunction features.
+    artifact_path: models/collision_risk_prediction/model.joblib
+    training_experiments:
+      - baseline_ridge
+      - baseline_random_forest
+      - baseline_gradient_boosting
+      - baseline_hist_gradient_boosting
+    inference_methods:
+      - predict
+  - id: bayesian-uncertainty
+    name: Bayesian Uncertainty Estimation
+    description: Estimates predictive uncertainty for collision-risk outputs.
+    artifact_path: models/bayesian_uncertainty/model.joblib
+    training_experiments:
+      - uncertainty_bootstrap
+    inference_methods:
+      - predict_with_uncertainty
+      - estimate_uncertainty
+      - predict
+  - id: risk-calibration
+    name: Risk Calibration
+    description: Calibrates risk predictions and prediction intervals.
+    artifact_path: models/risk_calibration/model.joblib
+    training_experiments:
+      - calibration_suite
+    inference_methods:
+      - transform
+      - calibrate
+      - predict
+  - id: ood-detection
+    name: OOD Detection
+    description: Monitors whether inputs fall outside the model training distribution.
+    artifact_path: models/ood_detection/model.joblib
+    training_experiments:
+      - ood_detection
+    inference_methods:
+      - detect
+      - score
+      - predict

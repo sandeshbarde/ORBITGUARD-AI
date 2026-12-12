@@ -1,0 +1,25 @@
+{
+  "owned_suites": {
+    "command": ".venv/Scripts/python.exe -m pytest -q tests/unit tests/integration tests/validation --cov=src/orbitguard --cov-report=json:reports/testing/coverage_report.json",
+    "collected": 30,
+    "passed": 30,
+    "failed": 0,
+    "warnings": 2,
+    "duration_seconds": 36.78,
+    "unit_tests": 21,
+    "integration_tests": 4,
+    "validation_tests": 5
+  },
+  "compileall": {
+    "command": ".venv/Scripts/python.exe -m compileall -q src dashboard scripts",
+    "exit_code": 0
+  },
+  "fixtures": {
+    "synthetic_cdm": "tests/fixtures/synthetic_cdm.py (SYNTHETIC TEST FIXTURES ONLY)"
+  },
+  "reports": [
+    "reports/testing/test_results.txt",
+    "reports/testing/test_summary.json",
+    "reports/testing/coverage_report.json"
+  ]
+}

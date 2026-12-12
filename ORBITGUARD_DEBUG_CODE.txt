@@ -1,0 +1,1061 @@
+﻿
+
+========== tests\test_bayesian_regression.py ==========
+
+"""Unit tests for orbitguard.uncertainty.bayesian_regression."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from orbitguard.uncertainty.bayesian_regression import (
+    BayesianRidgeUncertaintyRegressor,
+    BootstrapEnsembleUncertaintyRegressor,
+)
+
+
+def _make_regression_data(n: int = 80, d: int = 4, seed: int = 42):
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, d))
+    y = -6.0 + 0.8 * X[:, 0] - 0.4 * X[:, 1] + rng.normal(scale=0.1, size=n)
+    return X, y
+
+
+def test_bayesian_ridge_uncertainty_regressor() -> None:
+    """BayesianRidgeUncertaintyRegressor fits and returns predictive distribution."""
+    X, y = _make_regression_data()
+    model = BayesianRidgeUncertaintyRegressor()
+    model.fit(X, y)
+    dist = model.predict_decomposed(X[:10])
+    assert dist.mean.shape == (10,)
+    assert dist.epistemic_std.shape == (10,)
+    assert dist.aleatoric_std.shape == (10,)
+    assert dist.total_std.shape == (10,)
+    assert np.all(dist.total_std >= 0.0)
+
+
+def test_bootstrap_ensemble_uncertainty_regressor() -> None:
+    """BootstrapEnsembleUncertaintyRegressor fits and returns predictive distribution."""
+    X, y = _make_regression_data()
+    model = BootstrapEnsembleUncertaintyRegressor()
+    model.fit(X, y)
+    dist = model.predict_decomposed(X[:10])
+    assert dist.mean.shape == (10,)
+    assert np.all(dist.epistemic_std >= 0.0)
+
+
+========== tests\test_metrics.py ==========
+
+"""Unit tests for orbitguard.evaluation and orbitguard.decision."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from orbitguard.decision.maneuver_support import (
+    ManeuverScenario,
+    compute_expected_cost,
+    evaluate_maneuver_scenarios,
+)
+from orbitguard.evaluation.metrics import (
+    compute_all_metrics,
+    compute_brier_score,
+    compute_decision_regret,
+    compute_ece,
+    compute_log_loss,
+    compute_mae,
+    compute_ood_auroc,
+    compute_prediction_interval_metrics,
+    compute_r2,
+    compute_rmse,
+    compute_spearman,
+)
+from orbitguard.evaluation.validation import event_level_split
+
+
+def test_regression_and_ranking_metrics() -> None:
+    """MAE, RMSE, R^2, and Spearman correlation return expected values."""
+    y_true = np.array([1.0, 2.0, 3.0, 4.0])
+    y_pred = np.array([1.0, 2.0, 3.0, 4.0])
+
+    assert np.isclose(compute_mae(y_true, y_pred), 0.0)
+    assert np.isclose(compute_rmse(y_true, y_pred), 0.0)
+    assert np.isclose(compute_r2(y_true, y_pred), 1.0)
+    assert np.isclose(compute_spearman(y_true, y_pred), 1.0)
+
+
+def test_calibration_and_interval_metrics() -> None:
+    """ECE, Brier, LogLoss, interval coverage/width, OOD AUROC, and regret."""
+    y_true = np.array([0, 0, 1, 1])
+    y_prob = np.array([0.1, 0.2, 0.8, 0.9])
+
+    assert 0.0 <= compute_ece(y_true, y_prob, n_bins=2) <= 1.0
+    assert compute_brier_score(y_true, y_prob) < 0.05
+    assert compute_log_loss(y_true, y_prob) < 0.3
+
+    interval_res = compute_prediction_interval_metrics(
+        y_true=np.array([1.0, 2.0, 3.0]),
+        lower=np.array([0.5, 1.5, 2.5]),
+        upper=np.array([1.5, 2.5, 3.5]),
+    )
+    assert np.isclose(interval_res["coverage"], 1.0)
+    assert np.isclose(interval_res["mean_width"], 1.0)
+
+    auroc = compute_ood_auroc(
+        is_ood=np.array([0, 0, 1, 1]),
+        ood_scores=np.array([0.1, 0.2, 0.8, 0.9]),
+    )
+    assert np.isclose(auroc, 1.0)
+
+    regret_res = compute_decision_regret(
+        pc_true=np.array([0.001, 0.05]),
+        pc_pred=np.array([0.001, 0.05]),
+    )
+    assert np.isclose(regret_res["mean_regret"], 0.0)
+
+    summary = compute_all_metrics(y_true=y_true, y_pred=y_prob, y_prob=y_prob)
+    assert summary.mae is not None
+    assert summary.ece is not None
+
+
+def test_event_level_split_disjoint() -> None:
+    """event_level_split keeps event_id groups strictly disjoint."""
+    df = pd.DataFrame(
+        {
+            "event_id": np.repeat(np.arange(10), 3),
+            "risk": np.linspace(-7.0, -4.0, 30),
+        }
+    )
+    split = event_level_split(df, test_size=0.2, val_size=0.2, random_state=42)
+    tr_ids = set(df.iloc[split.train_idx]["event_id"])
+    va_ids = set(df.iloc[split.val_idx]["event_id"])
+    te_ids = set(df.iloc[split.test_idx]["event_id"])
+
+    assert tr_ids.isdisjoint(va_ids)
+    assert tr_ids.isdisjoint(te_ids)
+    assert va_ids.isdisjoint(te_ids)
+
+
+def test_maneuver_decision_support_never_auto_executes() -> None:
+    """Decision support compares scenarios using J(a) and never auto-executes."""
+    cost = compute_expected_cost(pc=0.01, cost_collision=1000.0, cost_maneuver=5.0, cost_mission=2.0)
+    assert np.isclose(cost, 17.0)
+
+    scenarios = [
+        ManeuverScenario(name="No Action", pc_after=0.05, maneuver_cost=0.0, mission_cost=0.0),
+        ManeuverScenario(name="Hypothetical Maneuver A", pc_after=0.001, maneuver_cost=5.0, mission_cost=2.0),
+    ]
+    res = evaluate_maneuver_scenarios(
+        scenarios=scenarios,
+        cost_collision=1000.0,
+        uncertainty_std=0.05,
+        is_ood=False,
+        is_calibrated=True,
+    )
+    assert res.auto_execute is False
+    assert res.recommended_scenario == "Hypothetical Maneuver A"
+    assert res.insufficient_information is False
+
+
+def test_compare_regression_models_selects_best() -> None:
+    """compare_regression_models ranks models and selects the best by RMSE."""
+    from orbitguard.evaluation.model_comparison import compare_regression_models
+
+    y_true = np.array([-6.0, -5.0, -4.0, -3.0])
+    preds = {
+        "dummy": np.array([-4.5, -4.5, -4.5, -4.5]),
+        "rf": np.array([-5.9, -5.1, -4.1, -2.9]),
+    }
+    res = compare_regression_models(y_true, preds, selection_metric="rmse")
+    assert res.best_model_name == "rf"
+    assert len(res.comparison_table) == 2
+
+
+========== tests\test_models.py ==========
+
+"""Unit tests for orbitguard.models (baseline, bayesian, uncertainty, calibration, OOD)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from orbitguard.models import (
+    BaselineModelConfig,
+    BayesianLogisticApproximation,
+    DeepEnsembleClassifier,
+    DummyBaseline,
+    EnsembleConfig,
+    GradientBoostingBaseline,
+    OODDetector,
+    ProbabilityCalibrator,
+    RandomForestBaseline,
+    SplitConformalClassifier,
+    binary_entropy,
+    compute_reliability_data,
+    decompose_ensemble_uncertainty,
+    estimate_uncertainty,
+    expected_calibration_error,
+)
+
+
+def _make_synthetic_classification_data(n_samples: int = 120, n_features: int = 6, seed: int = 42):
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n_samples, n_features))
+    logits = 1.5 * X[:, 0] - 1.0 * X[:, 1]
+    probs = 1.0 / (1.0 + np.exp(-logits))
+    y = (rng.uniform(size=n_samples) < probs).astype(int)
+    return X, y
+
+
+def test_baseline_models_fit_and_predict() -> None:
+    """DummyBaseline, RandomForestBaseline, and GradientBoostingBaseline fit and predict."""
+    X, y = _make_synthetic_classification_data(n_samples=100, n_features=5)
+    cfg = BaselineModelConfig(random_state=42, rf_n_estimators=10, rf_max_depth=3, hgb_max_iter=20)
+
+    for cls in (DummyBaseline, RandomForestBaseline, GradientBoostingBaseline):
+        model = DummyBaseline() if cls is DummyBaseline else cls(cfg)
+        model.fit(X, y)
+        proba = model.predict_proba(X)
+        assert proba.shape == (100, 2)
+        assert np.all((proba >= 0.0) & (proba <= 1.0))
+        assert np.allclose(proba.sum(axis=1), 1.0)
+
+
+def test_baseline_accepts_dataframe_without_risk() -> None:
+    """Passing a DataFrame without 'risk' fits cleanly."""
+    X, y = _make_synthetic_classification_data(n_samples=40, n_features=3)
+    df = pd.DataFrame(X, columns=["f1", "f2", "f3"])
+
+    model = RandomForestBaseline(BaselineModelConfig(rf_n_estimators=5))
+    model.fit(df, y)
+    assert model.predict_proba(df).shape == (40, 2)
+
+
+def test_bayesian_and_ensemble_models() -> None:
+    """DeepEnsembleClassifier and BayesianLogisticApproximation produce valid probabilities."""
+    X, y = _make_synthetic_classification_data(n_samples=100, n_features=4)
+
+    ens = DeepEnsembleClassifier(EnsembleConfig(n_members=3, base_seed=42, max_iter=20))
+    ens.fit(X, y)
+    ens_proba = ens.predict_proba(X)
+    assert ens_proba.shape == (100, 2)
+    member_probs = ens.predict_member_probas(X)
+    assert member_probs.shape == (3, 100)
+
+    bayes = BayesianLogisticApproximation(random_state=42)
+    bayes.fit(X, y)
+    bayes_proba = bayes.predict_proba(X)
+    assert bayes_proba.shape == (100, 2)
+    assert np.all((bayes_proba >= 0.0) & (bayes_proba <= 1.0))
+
+
+def test_uncertainty_decomposition() -> None:
+    """Ensemble uncertainty decomposes into total >= aleatoric and epistemic >= 0."""
+    member_probs = np.array(
+        [
+            [0.2, 0.8, 0.5],
+            [0.3, 0.7, 0.9],
+            [0.1, 0.9, 0.2],
+        ]
+    )
+    unc = decompose_ensemble_uncertainty(member_probs)
+    assert unc.total_entropy.shape == (3,)
+    assert unc.aleatoric_entropy.shape == (3,)
+    assert unc.epistemic_mi.shape == (3,)
+    assert np.all(unc.epistemic_mi >= -1e-12)
+    assert np.all(unc.total_entropy >= unc.aleatoric_entropy - 1e-12)
+    assert np.all(binary_entropy(np.array([0.5])) > 0.69)
+
+    X, y = _make_synthetic_classification_data(n_samples=60, n_features=4)
+    ens = DeepEnsembleClassifier(EnsembleConfig(n_members=3, base_seed=42, max_iter=15))
+    ens.fit(X, y)
+    est = estimate_uncertainty(ens, X[:10])
+    assert est.mean_proba.shape == (10,)
+
+
+def test_calibration_and_conformal() -> None:
+    """ECE, reliability data, ProbabilityCalibrator, and SplitConformalClassifier work."""
+    rng = np.random.default_rng(42)
+    y_true = rng.integers(0, 2, size=100)
+    y_prob = np.clip(y_true * 0.7 + rng.uniform(0.0, 0.3, size=100), 0.01, 0.99)
+
+    ece = expected_calibration_error(y_true, y_prob, n_bins=5)
+    assert 0.0 <= ece <= 1.0
+
+    rel = compute_reliability_data(y_true, y_prob, n_bins=5)
+    assert len(rel.bin_counts) == 5
+
+    cal = ProbabilityCalibrator(method="platt")
+    cal.fit(y_prob, y_true)
+    cal_prob = cal.transform(y_prob)
+    assert cal_prob.shape == (100,)
+    assert np.all((cal_prob >= 0.0) & (cal_prob <= 1.0))
+
+    conformal = SplitConformalClassifier(alpha=0.1)
+    conformal.fit(y_prob[:50], y_true[:50])
+    pred_sets = conformal.predict_sets(y_prob[50:])
+    assert pred_sets.shape == (50, 2)
+
+
+def test_ood_detector_flags_outliers() -> None:
+    """OODDetector flags extreme out-of-distribution samples."""
+    rng = np.random.default_rng(42)
+    X_in = rng.normal(loc=0.0, scale=1.0, size=(100, 4))
+    X_out = np.full((5, 4), 25.0)
+
+    detector = OODDetector(contamination=0.05, z_threshold=4.0, random_state=42)
+    detector.fit(X_in)
+
+    res_in = detector.score(X_in[:10])
+    res_out = detector.score(X_out)
+    assert res_in.is_ood.shape == (10,)
+    assert np.all(res_out.is_ood)
+
+
+def test_risk_regressors_registry_and_predictor(tmp_path) -> None:
+    """Continuous log-risk regressors, ModelRegistry, and CDMPredictor work end-to-end."""
+    from orbitguard.models import (
+        BayesianRidgeRiskRegressor,
+        CDMPredictor,
+        DummyRiskRegressor,
+        GradientBoostingRiskRegressor,
+        ModelRegistry,
+        RandomForestRiskRegressor,
+    )
+
+    rng = np.random.default_rng(42)
+    X = pd.DataFrame(rng.normal(size=(60, 4)), columns=["f1", "f2", "f3", "f4"])
+    y = -6.0 + 0.5 * X["f1"].to_numpy() - 0.3 * X["f2"].to_numpy()
+
+    for reg in (
+        DummyRiskRegressor(),
+        RandomForestRiskRegressor(),
+        GradientBoostingRiskRegressor(),
+        BayesianRidgeRiskRegressor(),
+    ):
+        reg.fit(X, y)
+        preds = reg.predict(X)
+        assert preds.shape == (60,)
+
+    rf = RandomForestRiskRegressor()
+    rf.fit(X, y)
+    predictor = CDMPredictor(model=rf, feature_columns=list(X.columns), model_name="rf_test")
+    res = predictor.predict(X.iloc[[0]])
+    assert "predicted_log_risk" in res
+    assert "uncertainty" in res
+    assert res["model_name"] == "rf_test"
+
+
+========== src\orbitguard\uncertainty\bayesian_regression.py ==========
+
+"""Bayesian & Bootstrap Uncertainty Regression models for ORBITGUARD AI.
+
+Mathematical Assumptions & Limitations:
+1. ``BayesianRidgeUncertaintyRegressor``:
+   - Assumes Gaussian observation noise with constant (homoscedastic) variance
+     ``sigma_noise^2 = 1 / alpha`` and isotropic Gaussian weight prior ``N(0, lambda^-1 I)``.
+   - Total predictive variance at ``x`` is ``var_total(x) = sigma_noise^2 + x^T Sigma_w x``,
+     where ``sigma_noise^2`` is the aleatoric component and ``x^T Sigma_w x`` is the
+     epistemic (parameter) variance.
+   - Limitation: Homoscedastic noise assumption cannot capture input-dependent
+     aleatoric variance; nonlinearities are not modeled.
+
+2. ``BootstrapEnsembleUncertaintyRegressor``:
+   - Trains ``M`` HistGradientBoostingRegressors on random subsamples of the training
+     data (with distinct seeds).
+   - Ensemble variance across members ``Var_m(f_m(x))`` estimates **epistemic**
+     (model) uncertainty.
+   - Aleatoric variance is estimated from out-of-bag / validation residual variance
+     (homoscedastic approximation) unless a heteroscedastic head is trained.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import joblib
+import numpy as np
+from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.linear_model import BayesianRidge
+from sklearn.preprocessing import StandardScaler
+
+from orbitguard.models.baseline import _validate_features
+
+
+@dataclass
+class BayesianRidgeConfig:
+    max_iter: int = 300
+    tol: float = 1e-3
+    alpha_1: float = 1e-6
+    alpha_2: float = 1e-6
+    lambda_1: float = 1e-6
+    lambda_2: float = 1e-6
+
+
+class BayesianRidgeUncertaintyRegressor:
+    """BayesianRidge with exact analytical decomposition of epistemic vs aleatoric variance."""
+
+    name = "bayesian_ridge_uncertainty"
+
+    def __init__(
+        self,
+        config: BayesianRidgeConfig | None = None,
+        feature_names: list[str] | None = None,
+    ) -> None:
+        self.config = config or BayesianRidgeConfig()
+        self.feature_names = feature_names
+        self.scaler = StandardScaler()
+        self._estimator = BayesianRidge(
+            max_iter=self.config.max_iter,
+            tol=self.config.tol,
+            alpha_1=self.config.alpha_1,
+            alpha_2=self.config.alpha_2,
+            lambda_1=self.config.lambda_1,
+            lambda_2=self.config.lambda_2,
+        )
+        self.is_fitted: bool = False
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> "BayesianRidgeUncertaintyRegressor":
+        X_arr = _validate_features(X, self.feature_names)
+        y_arr = np.asarray(y, dtype=np.float64).ravel()
+        X_scaled = self.scaler.fit_transform(X_arr)
+        self._estimator.fit(X_scaled, y_arr)
+        self.is_fitted = True
+        return self
+
+    def predict_decomposed(
+        self, X: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Return (mean, epistemic_std, aleatoric_std, total_std)."""
+        if not self.is_fitted:
+            raise RuntimeError(f"{self.name} must be fitted before prediction.")
+        X_arr = _validate_features(X, self.feature_names)
+        X_scaled = self.scaler.transform(X_arr)
+        mean, total_std = self._estimator.predict(X_scaled, return_std=True)
+        aleatoric_var = 1.0 / max(float(self._estimator.alpha_), 1e-12)
+        total_var = np.maximum(total_std**2, aleatoric_var)
+        epistemic_var = np.maximum(0.0, total_var - aleatoric_var)
+        return (
+            mean,
+            np.sqrt(epistemic_var),
+            np.full_like(mean, np.sqrt(aleatoric_var)),
+            np.sqrt(total_var),
+        )
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        mean, _, _, _ = self.predict_decomposed(X)
+        return mean
+
+    def save(self, path: str | Path) -> Path:
+        out = Path(path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(self, out, compress=3)
+        return out
+
+    @classmethod
+    def load(cls, path: str | Path) -> "BayesianRidgeUncertaintyRegressor":
+        return joblib.load(Path(path))
+
+
+@dataclass
+class BootstrapEnsembleConfig:
+    n_estimators: int = 10
+    subsample_fraction: float = 0.85
+    max_iter: int = 120
+    max_depth: int = 6
+    learning_rate: float = 0.08
+    seed: int = 42
+
+
+class BootstrapEnsembleUncertaintyRegressor:
+    """CPU-friendly Bootstrap HistGradientBoosting ensemble for epistemic uncertainty."""
+
+    name = "bootstrap_ensemble_uncertainty"
+
+    def __init__(
+        self,
+        config: BootstrapEnsembleConfig | None = None,
+        feature_names: list[str] | None = None,
+    ) -> None:
+        self.config = config or BootstrapEnsembleConfig()
+        self.feature_names = feature_names
+        self.members: list[HistGradientBoostingRegressor] = []
+        self.residual_std_: float | None = None
+        self.is_fitted: bool = False
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> "BootstrapEnsembleUncertaintyRegressor":
+        X_arr = _validate_features(X, self.feature_names)
+        y_arr = np.asarray(y, dtype=np.float64).ravel()
+        n = len(X_arr)
+        rng = np.random.default_rng(self.config.seed)
+
+        self.members = []
+        for idx in range(self.config.n_estimators):
+            sub_n = max(1, int(n * self.config.subsample_fraction))
+            indices = rng.choice(n, size=sub_n, replace=False)
+            reg = HistGradientBoostingRegressor(
+                max_iter=self.config.max_iter,
+                max_depth=self.config.max_depth,
+                learning_rate=self.config.learning_rate,
+                random_state=self.config.seed + idx * 37,
+            )
+            reg.fit(X_arr[indices], y_arr[indices])
+            self.members.append(reg)
+
+        # Estimate homoscedastic aleatoric residual std on training fit
+        preds = np.mean(np.vstack([m.predict(X_arr) for m in self.members]), axis=0)
+        self.residual_std_ = float(np.std(y_arr - preds))
+        self.is_fitted = True
+        return self
+
+    def predict_decomposed(
+        self, X: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]:
+        """Return (mean, epistemic_std, aleatoric_std, total_std)."""
+        if not self.is_fitted:
+            raise RuntimeError(f"{self.name} must be fitted before prediction.")
+        X_arr = _validate_features(X, self.feature_names)
+        member_preds = np.vstack([m.predict(X_arr) for m in self.members])
+        mean = np.mean(member_preds, axis=0)
+        epistemic_std = np.std(member_preds, axis=0)
+
+        if self.residual_std_ is not None:
+            aleatoric_std = np.full_like(mean, self.residual_std_)
+            total_std = np.sqrt(epistemic_std**2 + aleatoric_std**2)
+        else:
+            aleatoric_std = None
+            total_std = None
+        return mean, epistemic_std, aleatoric_std, total_std
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        mean, _, _, _ = self.predict_decomposed(X)
+        return mean
+
+    def save(self, path: str | Path) -> Path:
+        out = Path(path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        joblib.dump(self, out, compress=3)
+        return out
+
+    @classmethod
+    def load(cls, path: str | Path) -> "BootstrapEnsembleUncertaintyRegressor":
+        return joblib.load(Path(path))
+
+
+========== src\orbitguard\uncertainty\predictive_distribution.py ==========
+
+"""Predictive distribution & structured output formatting for ORBITGUARD AI."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from orbitguard.uncertainty.prediction_intervals import gaussian_prediction_interval
+
+
+@dataclass
+class PredictiveDistribution:
+    """Container for Gaussian-approximated predictive distribution."""
+
+    mean: np.ndarray
+    epistemic_std: np.ndarray | None
+    aleatoric_std: np.ndarray | None
+    total_std: np.ndarray | None
+    uncertainty_status: str = "evaluated"
+
+    def to_structured_records(self, confidence: float = 0.90) -> list[dict[str, Any]]:
+        """Format per-sample predictions into the required structured dict."""
+        n = len(self.mean)
+        if self.total_std is not None:
+            lower, upper = gaussian_prediction_interval(
+                self.mean, self.total_std, confidence=confidence
+            )
+        else:
+            lower = np.full(n, np.nan)
+            upper = np.full(n, np.nan)
+
+        records: list[dict[str, Any]] = []
+        for i in range(n):
+            ep_val = (
+                float(self.epistemic_std[i])
+                if self.epistemic_std is not None and not np.isnan(self.epistemic_std[i])
+                else None
+            )
+            al_val = (
+                float(self.aleatoric_std[i])
+                if self.aleatoric_std is not None and not np.isnan(self.aleatoric_std[i])
+                else None
+            )
+            tot_val = (
+                float(self.total_std[i])
+                if self.total_std is not None and not np.isnan(self.total_std[i])
+                else None
+            )
+            lo_val = float(lower[i]) if not np.isnan(lower[i]) else None
+            hi_val = float(upper[i]) if not np.isnan(upper[i]) else None
+            records.append(
+                {
+                    "predicted_log_risk": float(self.mean[i]),
+                    "epistemic_uncertainty": ep_val,
+                    "aleatoric_uncertainty": al_val,
+                    "total_predictive_uncertainty": tot_val,
+                    "prediction_interval_90": {"lower": lo_val, "upper": hi_val},
+                    "uncertainty_status": self.uncertainty_status,
+                }
+            )
+        return records
+
+
+def empty_uncertainty_record() -> dict[str, Any]:
+    """Return the canonical unevaluated uncertainty record (nulls, never invented)."""
+    return {
+        "predicted_log_risk": None,
+        "epistemic_uncertainty": None,
+        "aleatoric_uncertainty": None,
+        "total_predictive_uncertainty": None,
+        "prediction_interval_90": {"lower": None, "upper": None},
+        "uncertainty_status": "not_evaluated",
+    }
+
+
+========== src\orbitguard\evaluation\metrics.py ==========
+
+"""Evaluation metrics for ORBITGUARD AI collision risk and uncertainty models.
+
+This module implements regression, ranking, probabilistic calibration,
+prediction-interval, out-of-distribution (OOD) detection, and decision-regret
+metrics tailored to spacecraft conjunction assessment (e.g. ESA Collision
+Avoidance Challenge).
+
+Each metric includes documentation explaining why it is appropriate for
+orbital collision-risk modeling:
+- **MAE & RMSE**: Measure point-prediction accuracy on log10(Pc) or risk
+  scores; MAE captures typical error without over-weighting rare extreme
+  conjunctions, while RMSE penalizes large misses on high-risk events.
+- **R^2**: Quantifies variance explained relative to a constant baseline.
+- **Spearman Rank Correlation**: Evaluates monotonic ordering of conjunction
+  events, which is critical when operators prioritize high-risk events in a
+  triage queue regardless of monotonic scale distortions.
+- **ECE, Brier Score, LogLoss**: Assess probabilistic calibration and
+  sharpness for binary high-risk/actionable-event classification (e.g. Pc >= 1e-4).
+- **Prediction Interval Coverage & Width**: Verify whether uncertainty
+  intervals (e.g. 90% or 95% nominal coverage) actually contain true outcomes
+  while remaining narrow enough to be operationally useful.
+- **OOD AUROC**: Measures how well the OOD detector separates nominal
+  conjunctions from anomalous/shifted regimes where predictions should be
+  flagged or abstained.
+- **Decision Regret**: Quantifies the expected cost penalty of acting on
+  model-predicted collision probabilities versus an oracle knowing the true
+  risk, directly linking model quality to maneuver decision-making.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any, Dict, Optional, Sequence
+
+import numpy as np
+from scipy import stats
+from sklearn.metrics import (
+    brier_score_loss,
+    log_loss,
+    mean_absolute_error,
+    mean_squared_error,
+    r2_score,
+    roc_auc_score,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class MetricSummary:
+    """Container for computed evaluation metrics and metadata."""
+
+    regression: Dict[str, float]
+    calibration: Dict[str, float]
+    intervals: Dict[str, float]
+    ood: Dict[str, float]
+    decision: Dict[str, float]
+
+    def to_dict(self) -> Dict[str, Dict[str, float]]:
+        """Convert the metric summary to a nested dictionary."""
+        return {
+            "regression": dict(self.regression),
+            "calibration": dict(self.calibration),
+            "intervals": dict(self.intervals),
+            "ood": dict(self.ood),
+            "decision": dict(self.decision),
+        }
+
+
+def _validate_1d_arrays(*arrays: Sequence[float], names: Sequence[str]) -> list[np.ndarray]:
+    """Validate that input sequences are 1D, non-empty, and of equal length."""
+    converted = [np.asarray(arr, dtype=float).ravel() for arr in arrays]
+    if any(arr.size == 0 for arr in converted):
+        raise ValueError(f"Empty input array encountered among {list(names)}.")
+    lengths = {arr.size for arr in converted}
+    if len(lengths) != 1:
+        raise ValueError(
+            f"Mismatched array lengths for {list(names)}: {[arr.size for arr in converted]}."
+        )
+    return converted
+
+
+def compute_mae(y_true: Sequence[float], y_pred: Sequence[float]) -> float:
+    """Compute Mean Absolute Error (MAE).
+
+    Appropriate for collision-risk regression because it measures typical
+    prediction error in the target's native units (e.g. log10(Pc)) without
+    disproportionate sensitivity to rare extreme outliers.
+    """
+    yt, yp = _validate_1d_arrays(y_true, y_pred, names=("y_true", "y_pred"))
+    return float(mean_absolute_error(yt, yp))
+
+
+def compute_rmse(y_true: Sequence[float], y_pred: Sequence[float]) -> float:
+    """Compute Root Mean Squared Error (RMSE).
+
+    Appropriate because large errors on high-risk conjunctions carry
+    quadratic penalty, highlighting models that miss severe events.
+    """
+    yt, yp = _validate_1d_arrays(y_true, y_pred, names=("y_true", "y_pred"))
+    return float(np.sqrt(mean_squared_error(yt, yp)))
+
+
+def compute_r2(y_true: Sequence[float], y_pred: Sequence[float]) -> float:
+    """Compute Coefficient of Determination (R^2).
+
+    Appropriate for summarizing how much variance in conjunction risk is
+    explained beyond a constant mean predictor.
+    """
+    yt, yp = _validate_1d_arrays(y_true, y_pred, names=("y_true", "y_pred"))
+    if np.allclose(yt, yt[0]):
+        logger.warning("y_true has zero variance; returning 0.0 for R^2.")
+        return 0.0
+    return float(r2_score(yt, yp))
+
+
+def compute_spearman(y_true: Sequence[float], y_pred: Sequence[float]) -> float:
+    """Compute Spearman rank correlation coefficient.
+
+    Appropriate because spacecraft operators triage conjunctions by relative
+    risk ranking; Spearman measures monotonic ordering independientemente of
+    nonlinear scaling.
+    """
+    yt, yp = _validate_1d_arrays(y_true, y_pred, names=("y_true", "y_pred"))
+    if np.allclose(yt, yt[0]) or np.allclose(yp, yp[0]):
+        logger.warning("Constant input in Spearman calculation; returning 0.0.")
+        return 0.0
+    corr, _ = stats.spearmanr(yt, yp)
+    return float(0.0 if np.isnan(corr) else corr)
+
+
+def compute_ece(
+    y_true_binary: Sequence[int | float],
+    y_prob: Sequence[float],
+    n_bins: int = 10,
+) -> float:
+    """Compute Expected Calibration Error (ECE) using equal-width probability bins.
+
+    Appropriate because operators rely on predicted probabilities (e.g.
+    P(high_risk)) to match empirical frequencies before committing to
+    expensive collision-avoidance maneuvers.
+    """
+    if n_bins < 1:
+        raise ValueError("n_bins must be >= 1.")
+    yt, yp = _validate_1d_arrays(y_true_binary, y_prob, names=("y_true_binary", "y_prob"))
+    yp = np.clip(yp, 0.0, 1.0)
+    bin_edges = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    n = len(yt)
+    for i in range(n_bins):
+        low, high = bin_edges[i], bin_edges[i + 1]
+        if i == n_bins - 1:
+            mask = (yp >= low) & (yp <= high)
+        else:
+            mask = (yp >= low) & (yp < high)
+        count = int(np.sum(mask))
+        if count > 0:
+            avg_conf = float(np.mean(yp[mask]))
+            avg_acc = float(np.mean(yt[mask]))
+            ece += (count / n) * abs(avg_acc - avg_conf)
+    return float(ece)
+
+
+def compute_brier_score(
+    y_true_binary: Sequence[int | float],
+    y_prob: Sequence[float],
+) -> float:
+    """Compute Brier score for binary high-risk event probabilities.
+
+    Appropriate as a proper scoring rule that jointly rewards calibration and
+    sharpness of probabilistic risk forecasts.
+    """
+    yt, yp = _validate_1d_arrays(y_true_binary, y_prob, names=("y_true_binary", "y_prob"))
+    yp = np.clip(yp, 0.0, 1.0)
+    return float(brier_score_loss(yt, yp))
+
+
+def compute_log_loss(
+    y_true_binary: Sequence[int | float],
+    y_prob: Sequence[float],
+    eps: float = 1e-15,
+) -> float:
+    """Compute binary cross-entropy (LogLoss).
+
+    Appropriate because it heavily penalizes confident-but-wrong risk
+    predictions, which is vital in safety-critical conjunction screening.
+    """
+    yt, yp = _validate_1d_arrays(y_true_binary, y_prob, names=("y_true_binary", "y_prob"))
+    yp = np.clip(yp, eps, 1.0 - eps)
+    return float(log_loss(yt, yp, labels=[0, 1]))
+
+
+def compute_prediction_interval_metrics(
+    y_true: Sequence[float],
+    lower: Sequence[float],
+    upper: Sequence[float],
+    nominal_coverage: Optional[float] = None,
+) -> Dict[str, float]:
+    """Compute empirical prediction interval coverage, mean width, and coverage gap.
+
+    Appropriate because uncertainty estimates are only trustworthy if empirical
+    coverage matches the nominal level (e.g. 90%) without producing trivially
+    wide intervals.
+    """
+    yt, lo, hi = _validate_1d_arrays(
+        y_true, lower, upper, names=("y_true", "lower", "upper")
+    )
+    if np.any(lo > hi):
+        raise ValueError("Lower bound exceeds upper bound in prediction intervals.")
+    covered = (yt >= lo) & (yt <= hi)
+    coverage = float(np.mean(covered))
+    mean_width = float(np.mean(hi - lo))
+    result: Dict[str, float] = {
+        "coverage": coverage,
+        "mean_width": mean_width,
+    }
+    if nominal_coverage is not None:
+        result["coverage_gap"] = float(coverage - nominal_coverage)
+    return result
+
+
+def compute_ood_auroc(
+    is_ood: Sequence[int | bool],
+    ood_scores: Sequence[float],
+) -> float:
+    """Compute AUROC for out-of-distribution (OOD) detection.
+
+    Appropriate because ORBITGUARD AI must flag anomalous or shifted
+    conjunction regimes where model predictions are unreliable and should
+    trigger operator caution or abstention.
+    """
+    labels, scores = _validate_1d_arrays(is_ood, ood_scores, names=("is_ood", "ood_scores"))
+    unique = np.unique(labels)
+    if unique.size < 2:
+        logger.warning("OOD labels contain only one class; returning 0.5 for AUROC.")
+        return 0.5
+    return float(roc_auc_score(labels, scores))
+
+
+def compute_decision_regret(
+    pc_true: Sequence[float],
+    pc_pred: Sequence[float],
+    cost_collision: float = 1e6,
+    cost_maneuver: float = 1e3,
+    cost_mission: float = 5e2,
+    pc_reduction_factor: float = 0.01,
+) -> Dict[str, float]:
+    """Compute expected decision regret for binary maneuver vs no-action decisions.
+
+    Compares the realized cost J(a_pred) of choosing action a_pred based on
+    `pc_pred` against the oracle action a_opt chosen with `pc_true`:
+        J(no_action) = Cc * Pc
+        J(maneuver)  = Cc * (Pc * pc_reduction_factor) + Cm + Cmission
+
+    Appropriate because it directly translates prediction errors into
+    operational mission/safety cost rather than treating all errors equally.
+    """
+    pt, pp = _validate_1d_arrays(pc_true, pc_pred, names=("pc_true", "pc_pred"))
+    pt = np.clip(pt, 0.0, 1.0)
+    pp = np.clip(pp, 0.0, 1.0)
+
+    maneuver_fixed_cost = cost_maneuver + cost_mission
+
+    # Predicted decision: maneuver if J_pred(maneuver) < J_pred(no_action)
+    j_pred_no_action = cost_collision * pp
+    j_pred_maneuver = cost_collision * (pp * pc_reduction_factor) + maneuver_fixed_cost
+    pred_maneuver = j_pred_maneuver < j_pred_no_action
+
+    # True costs of no_action vs maneuver
+    j_true_no_action = cost_collision * pt
+    j_true_maneuver = cost_collision * (pt * pc_reduction_factor) + maneuver_fixed_cost
+
+    realized_cost = np.where(pred_maneuver, j_true_maneuver, j_true_no_action)
+    oracle_cost = np.minimum(j_true_no_action, j_true_maneuver)
+    regret = realized_cost - oracle_cost
+
+    return {
+        "mean_regret": float(np.mean(regret)),
+        "max_regret": float(np.max(regret)),
+        "total_regret": float(np.sum(regret)),
+        "maneuver_rate": float(np.mean(pred_maneuver)),
+    }
+
+
+def compute_all_metrics(
+    y_true: Sequence[float],
+    y_pred: Sequence[float],
+    y_true_binary: Optional[Sequence[int | float]] = None,
+    y_prob: Optional[Sequence[float]] = None,
+    lower: Optional[Sequence[float]] = None,
+    upper: Optional[Sequence[float]] = None,
+    nominal_coverage: Optional[float] = 0.90,
+    is_ood: Optional[Sequence[int | bool]] = None,
+    ood_scores: Optional[Sequence[float]] = None,
+    pc_true: Optional[Sequence[float]] = None,
+    pc_pred: Optional[Sequence[float]] = None,
+) -> MetricSummary:
+    """Compute all applicable evaluation metrics in a single structured summary."""
+    regression = {
+        "mae": compute_mae(y_true, y_pred),
+        "rmse": compute_rmse(y_true, y_pred),
+        "r2": compute_r2(y_true, y_pred),
+        "spearman": compute_spearman(y_true, y_pred),
+    }
+
+    calibration: Dict[str, float] = {}
+    if y_true_binary is not None and y_prob is not None:
+        calibration = {
+            "ece": compute_ece(y_true_binary, y_prob),
+            "brier": compute_brier_score(y_true_binary, y_prob),
+            "log_loss": compute_log_loss(y_true_binary, y_prob),
+        }
+
+    intervals: Dict[str, float] = {}
+    if lower is not None and upper is not None:
+        intervals = compute_prediction_interval_metrics(
+            y_true, lower, upper, nominal_coverage=nominal_coverage
+        )
+
+    ood: Dict[str, float] = {}
+    if is_ood is not None and ood_scores is not None:
+        ood = {"auroc": compute_ood_auroc(is_ood, ood_scores)}
+
+    decision: Dict[str, float] = {}
+    if pc_true is not None and pc_pred is not None:
+        decision = compute_decision_regret(pc_true, pc_pred)
+
+    return MetricSummary(
+        regression=regression,
+        calibration=calibration,
+        intervals=intervals,
+        ood=ood,
+        decision=decision,
+    )
+
+
+========== src\orbitguard\models\predictor.py ==========
+
+"""CDM Predictor for ORBITGUARD AI.
+
+Accepts valid CDM input (DataFrame or dict) and returns structured predictions
+with uncertainty, model name, data quality status, and OOD status.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from orbitguard.models.model_registry import ModelRegistry
+
+
+class CDMPredictor:
+    """End-to-end predictor wrapping a registered regression model and OOD detector."""
+
+    def __init__(
+        self,
+        model: Any,
+        feature_names: list[str],
+        model_name: str = "unknown",
+        ood_detector: Any | None = None,
+    ) -> None:
+        self.model = model
+        self.feature_names = feature_names
+        self.model_name = model_name
+        self.ood_detector = ood_detector
+
+    @classmethod
+    def from_registry(
+        cls,
+        model_name: str,
+        registry_dir: str | Path = "models",
+    ) -> "CDMPredictor":
+        registry = ModelRegistry(registry_dir=registry_dir)
+        model, metadata, ood_detector = registry.load_model(model_name)
+        feature_names = metadata.get("feature_names") or getattr(model, "feature_names", None)
+        if not feature_names:
+            raise ValueError(f"Feature names missing for registered model '{model_name}'.")
+        return cls(
+            model=model,
+            feature_names=list(feature_names),
+            model_name=model_name,
+            ood_detector=ood_detector,
+        )
+
+    def predict(self, cdm_input: pd.DataFrame | dict[str, Any]) -> list[dict[str, Any]]:
+        """Predict continuous log-risk (`risk`) for one or more CDM rows."""
+        df = pd.DataFrame([cdm_input]) if isinstance(cdm_input, dict) else cdm_input.copy()
+
+        missing_cols = [c for c in self.feature_names if c not in df.columns]
+        data_quality_status = "ok"
+        if missing_cols:
+            data_quality_status = f"missing_columns:{len(missing_cols)}"
+            for col in missing_cols:
+                df[col] = 0.0
+
+        X_df = df[self.feature_names]
+        has_nans = bool(X_df.isna().any().any())
+        if has_nans and data_quality_status == "ok":
+            data_quality_status = "imputed_nans"
+        X = X_df.fillna(0.0).to_numpy(dtype=np.float32)
+
+        if hasattr(self.model, "predict_with_uncertainty"):
+            preds, uncert = self.model.predict_with_uncertainty(X)
+        else:
+            preds = self.model.predict(X)
+            uncert = np.full(len(X), np.nan, dtype=np.float64)
+
+        if self.ood_detector is not None:
+            ood_res = self.ood_detector.score(X)
+            ood_flags = ood_res.is_ood
+        else:
+            ood_flags = np.zeros(len(X), dtype=bool)
+
+        results: list[dict[str, Any]] = []
+        for i in range(len(X)):
+            u_val = float(uncert[i]) if not np.isnan(uncert[i]) else None
+            results.append(
+                {
+                    "predicted_log_risk": float(preds[i]),
+                    "uncertainty": u_val,
+                    "model_name": self.model_name,
+                    "data_quality_status": data_quality_status,
+                    "ood_status": "ood" if bool(ood_flags[i]) else "in_distribution",
+                }
+            )
+        return results

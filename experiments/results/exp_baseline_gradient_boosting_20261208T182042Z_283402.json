@@ -1,0 +1,52 @@
+{
+  "experiment_id": "exp_baseline_gradient_boosting_20261208T182042Z_283402",
+  "experiment_name": "baseline_gradient_boosting",
+  "dataset_version": "kelvins_test_data_v1_bbed958d",
+  "feature_config": {
+    "n_features": 100,
+    "feature_names": [
+      "time_to_tca",
+      "mission_id",
+      "max_risk_estimate",
+      "max_risk_scaling",
+      "miss_distance",
+      "relative_speed",
+      "relative_position_r",
+      "relative_position_t",
+      "relative_position_n",
+      "relative_velocity_r",
+      "relative_velocity_t",
+      "relative_velocity_n",
+      "t_time_lastob_start",
+      "t_time_lastob_end",
+      "t_recommended_od_span",
+      "t_actual_od_span",
+      "t_obs_available",
+      "t_obs_used",
+      "t_residuals_accepted",
+      "t_weighted_rms"
+    ],
+    "imputation": "median",
+    "scaling": "standard"
+  },
+  "model_config": {
+    "model_name": "gradient_boosting",
+    "params": {
+      "random_state": 42
+    }
+  },
+  "random_seed": 42,
+  "training_date": "2026-12-08T18:20:42.774319+00:00",
+  "validation_strategy": "event_grouped_70_15_15",
+  "metrics": {
+    "rmse": 0.2948,
+    "mae": 0.14314,
+    "r2": 0.99911,
+    "n_train": 4018,
+    "n_test": 982
+  },
+  "runtime_seconds": 13.0749,
+  "memory_consumption_mb": 13.4868,
+  "notes": "Baseline regression run",
+  "artifacts": {}
+}

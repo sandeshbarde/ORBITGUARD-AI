@@ -1,0 +1,54 @@
+{
+  "experiment_id": "exp_calibration_suite_20261208T182129Z_c93bd3",
+  "experiment_name": "calibration_suite",
+  "dataset_version": "kelvins_test_data_v1_bbed958d",
+  "feature_config": {
+    "n_features": 100,
+    "feature_names": [
+      "time_to_tca",
+      "mission_id",
+      "max_risk_estimate",
+      "max_risk_scaling",
+      "miss_distance",
+      "relative_speed",
+      "relative_position_r",
+      "relative_position_t",
+      "relative_position_n",
+      "relative_velocity_r",
+      "relative_velocity_t",
+      "relative_velocity_n",
+      "t_time_lastob_start",
+      "t_time_lastob_end",
+      "t_recommended_od_span",
+      "t_actual_od_span",
+      "t_obs_available",
+      "t_obs_used",
+      "t_residuals_accepted",
+      "t_weighted_rms"
+    ],
+    "imputation": "median",
+    "scaling": "standard"
+  },
+  "model_config": {
+    "methods": [
+      "isotonic",
+      "conformal"
+    ],
+    "alpha": 0.1
+  },
+  "random_seed": 42,
+  "training_date": "2026-12-08T18:21:29.694579+00:00",
+  "validation_strategy": "event_grouped_70_15_15",
+  "metrics": {
+    "raw_rmse": 0.3762,
+    "isotonic_rmse": 0.4546,
+    "isotonic_mae": 0.23701,
+    "conformal_quantile": 0.33809,
+    "conformal_coverage": 0.89628,
+    "target_coverage": 0.9
+  },
+  "runtime_seconds": 0.0255,
+  "memory_consumption_mb": 0.0439,
+  "notes": "Isotonic + split conformal calibration",
+  "artifacts": {}
+}

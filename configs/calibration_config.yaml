@@ -1,0 +1,9 @@
+# Configuration for ORBITGUARD AI Risk Calibration (Module 2)
+
+calibration:
+  method: "conformal"  # options: "isotonic", "conformal", "platt"
+  nominal_coverage: 0.90
+  confidence_levels: [0.50, 0.80, 0.90, 0.95]
+  n_bins: 10
+  random_state: 42
+  output_dir: "reports/calibration"

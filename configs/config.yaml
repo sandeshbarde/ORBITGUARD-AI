@@ -1,0 +1,45 @@
+# ORBITGUARD AI Master Configuration
+project:
+  name: "ORBITGUARD AI"
+  version: "0.1.0"
+  random_seed: 42
+
+paths:
+  data_dir: "data"
+  raw_dir: "data/raw"
+  interim_dir: "data/interim"
+  processed_dir: "data/processed"
+  external_dir: "data/external"
+  default_dataset: "test_data.csv"
+  competition_dir: "Collision Avoidance Challenge - Dataset/kelvins_competition_data"
+  models_dir: "models"
+  reports_dir: "reports"
+  logs_dir: "logs"
+
+dataset:
+  id_column: "event_id"
+  target_column: "risk"
+  time_column: "time_to_tca"
+  mission_column: "mission_id"
+  # Explicit leakage prevention: never use target or future/post-event columns as predictors
+  forbidden_predictors:
+    - "risk"
+    - "event_id"
+  # Event-level split ratios (grouped by event_id)
+  split:
+    train_size: 0.70
+    val_size: 0.15
+    test_size: 0.15
+    random_state: 42
+
+preprocessing:
+  # Never silently replace missing values; track missingness explicitly
+  add_missing_indicators: true
+  imputation_strategy: "median"  # Applied only after fitting on train split, with indicator flags
+  clip_outliers_quantiles: null  # Set to [0.001, 0.999] if needed; null preserves raw physics
+  scale_features: true
+
+logging:
+  level: "INFO"
+  format: "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
+  file_name: "orbitguard.log"

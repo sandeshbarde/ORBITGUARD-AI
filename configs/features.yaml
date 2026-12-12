@@ -1,0 +1,36 @@
+# ORBITGUARD AI Feature Configuration
+# Based on ESA Collision Avoidance Challenge (CDM) schema (103 columns)
+
+identifiers:
+  - event_id
+  - mission_id
+
+target:
+  - risk
+
+temporal:
+  - time_to_tca
+
+geometry_and_kinematics:
+  - miss_distance
+  - relative_speed
+  - relative_position_r
+  - relative_position_t
+  - relative_position_n
+  - relative_velocity_r
+  - relative_velocity_t
+  - relative_velocity_n
+
+max_risk_indicators:
+  - max_risk_estimate
+  - max_risk_scaling
+
+# Target (t_) and Chaser (c_) orbital & covariance prefixes
+target_prefix: "t_"
+chaser_prefix: "c_"
+
+engineered_features:
+  enable_kinematics: true
+  enable_covariance_metrics: true
+  enable_temporal_ratios: true
+  enable_miss_distance_ratios: true

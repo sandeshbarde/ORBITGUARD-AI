@@ -1,0 +1,29 @@
+# Out-of-Distribution (OOD) Detection & Drift Monitoring Configuration
+
+ood_detection:
+  # Thresholds for unified OOD status classification
+  # Statuses: IN_DISTRIBUTION, POSSIBLE_OOD, HIGH_OOD, NOT_EVALUATED
+  possible_ood_threshold: 0.50
+  high_ood_threshold: 0.80
+  zscore_feature_threshold: 3.0
+
+  mahalanobis:
+    regularization_eps: 1.0e-6
+    max_condition_number: 1.0e8
+    possible_ood_quantile: 0.95
+    high_ood_quantile: 0.99
+
+  isolation_forest:
+    n_estimators: 100
+    contamination: 0.05
+    max_samples: 256
+    random_state: 42
+
+  feature_drift:
+    psi_bins: 10
+    psi_warning_threshold: 0.10
+    psi_critical_threshold: 0.25
+    ks_alpha: 0.01
+
+  reporting:
+    output_dir: "reports/ood"

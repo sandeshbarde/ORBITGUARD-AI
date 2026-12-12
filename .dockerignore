@@ -1,0 +1,39 @@
+# Virtual environments & caches
+.venv/
+venv/
+ENV/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Version control & IDE
+.git/
+.gitignore
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Secrets & environment
+.env
+*.pem
+*.key
+
+# Large datasets & raw artifacts
+test_data.csv
+data/raw/
+data/interim/
+data/processed/
+Collision Avoidance Challenge - Dataset/
+
+# Outputs & archives
+logs/
+models/
+reports/
+*.zip
+*.pdf

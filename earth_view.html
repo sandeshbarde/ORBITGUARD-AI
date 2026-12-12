@@ -1,0 +1,510 @@
+<!--
+ACCEPTANCE CHECK:
+- Served via http://localhost, no console errors.
+- Earth shows day texture; night lights visible on the dark side.
+- Clouds drift; atmosphere rim visible; stars visible.
+- Drag rotates, scroll zooms, R resets.
+- Deleting one texture still renders a coloured Earth and logs a warning.
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ORBITGUARD AI · Earth View</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #020617;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .hud-panel {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 10;
+      max-width: 320px;
+      padding: 14px 18px;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid #1E293B;
+      border-radius: 10px;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      pointer-events: auto;
+    }
+
+    .hud-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #38bdf8;
+      margin-bottom: 6px;
+    }
+
+    .hud-controls {
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      line-height: 1.5;
+      margin-bottom: 8px;
+    }
+
+    .hud-controls kbd {
+      display: inline-block;
+      padding: 1px 6px;
+      font-size: 0.72rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #f8fafc;
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid #334155;
+      border-radius: 4px;
+    }
+
+    .hud-footer {
+      font-size: 0.72rem;
+      color: #94a3b8;
+      border-top: 1px solid #1E293B;
+      padding-top: 8px;
+    }
+
+    #debug-panel {
+      display: none;
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid #1E293B;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.72rem;
+      color: #94a3b8;
+      line-height: 1.45;
+    }
+
+    #debug-panel .ok { color: #34d399; }
+    #debug-panel .warn { color: #fbbf24; }
+
+    #webgl-error {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      align-items: center;
+      justify-content: center;
+      background: #020617;
+      color: #f8fafc;
+      font-size: 1.1rem;
+      text-align: center;
+      padding: 24px;
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <aside class="hud-panel" aria-label="Earth view controls">
+    <div class="hud-title">ORBITGUARD AI · Earth view</div>
+    <div class="hud-controls">
+      Drag to orbit · Scroll to zoom<br />
+      <kbd>R</kbd> Reset camera · <kbd>Space</kbd> Toggle rotation
+    </div>
+    <div class="hud-footer">Research prototype · not for operational use</div>
+    <div id="debug-panel">
+      <div>FPS: <span id="debug-fps">--</span></div>
+      <div id="debug-textures"></div>
+    </div>
+  </aside>
+
+  <div id="webgl-error" role="alert">
+    WebGL is unavailable in this browser
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+    import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+    import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+
+    const container = document.getElementById("canvas-container");
+    const errorEl = document.getElementById("webgl-error");
+    const debugPanel = document.getElementById("debug-panel");
+    const debugFpsEl = document.getElementById("debug-fps");
+    const debugTexturesEl = document.getElementById("debug-textures");
+
+    const isDebug = new URLSearchParams(window.location.search).get("debug") === "1";
+    if (isDebug) {
+      debugPanel.style.display = "block";
+    }
+
+    const EARTH_RADIUS = 6.371;
+    const SIDEREAL_DAY_SECONDS = 86164;
+    const INITIAL_CAMERA_POS = new THREE.Vector3(0, 4.5, 16.5);
+    const ORIGIN = new THREE.Vector3(0, 0, 0);
+
+    const disposables = {
+      geometries: [],
+      materials: [],
+      textures: [],
+    };
+
+    const textureStatus = {
+      day: "loading",
+      night: "loading",
+      bump: "loading",
+      clouds: "loading",
+    };
+
+    function updateDebugTextures() {
+      if (!isDebug) return;
+      debugTexturesEl.innerHTML = Object.entries(textureStatus)
+        .map(([k, v]) => {
+          const cls = v === "loaded" ? "ok" : v === "fallback" ? "warn" : "";
+          return `<div>${k}: <span class="${cls}">${v}</span></div>`;
+        })
+        .join("");
+    }
+    updateDebugTextures();
+
+    function createProceduralEarthTexture() {
+      const canvas = document.createElement("canvas");
+      canvas.width = 512;
+      canvas.height = 256;
+      const ctx = canvas.getContext("2d");
+      const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+      grad.addColorStop(0, "#0b3d5c");
+      grad.addColorStop(0.5, "#116466");
+      grad.addColorStop(1, "#0b3d5c");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = "#1f7a5c";
+      for (let i = 0; i < 18; i++) {
+        const x = (i * 73) % canvas.width;
+        const y = 40 + ((i * 47) % (canvas.height - 80));
+        ctx.beginPath();
+        ctx.ellipse(x, y, 36, 18, 0.3 * i, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      disposables.textures.push(tex);
+      return tex;
+    }
+
+    try {
+      const renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: "high-performance",
+      });
+      const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      renderer.setPixelRatio(pixelRatio);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.0;
+      container.appendChild(renderer.domElement);
+
+      const gl = renderer.getContext();
+      const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+      console.info(
+        `[ORBITGUARD AI] WebGL: ${gl.getParameter(gl.VERSION)} | Max Anisotropy: ${maxAnisotropy}`
+      );
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x020617);
+
+      const camera = new THREE.PerspectiveCamera(
+        45,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        1200
+      );
+      camera.position.copy(INITIAL_CAMERA_POS);
+
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+      controls.minDistance = 8;
+      controls.maxDistance = 60;
+      controls.target.copy(ORIGIN);
+      controls.update();
+
+      // Lighting: one DirectionalLight from upper left + low-intensity AmbientLight
+      const sunLight = new THREE.DirectionalLight(0xffffff, 2.5);
+      sunLight.position.set(-20, 12, 16);
+      scene.add(sunLight);
+
+      const ambientLight = new THREE.AmbientLight(0x304060, 0.3);
+      scene.add(ambientLight);
+
+      // Texture loader with graceful fallback
+      const loader = new THREE.TextureLoader();
+
+      function loadTexture(path, key, isSRGB, onFallback) {
+        const tex = loader.load(
+          path,
+          () => {
+            textureStatus[key] = "loaded";
+            updateDebugTextures();
+          },
+          undefined,
+          () => {
+            console.warn(`[ORBITGUARD AI] Missing texture at ${path}; using fallback.`);
+            textureStatus[key] = "fallback";
+            updateDebugTextures();
+            if (onFallback) onFallback();
+          }
+        );
+        tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        tex.anisotropy = maxAnisotropy;
+        disposables.textures.push(tex);
+        return tex;
+      }
+
+      const earthGeo = new THREE.SphereGeometry(EARTH_RADIUS, 128, 128);
+      disposables.geometries.push(earthGeo);
+
+      const earthMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.6,
+        bumpScale: 0.02,
+        metalness: 0.0,
+        roughness: 0.9,
+      });
+      disposables.materials.push(earthMat);
+
+      earthMat.map = loadTexture("assets/earth/day_8k.jpg", "day", true, () => {
+        earthMat.map = createProceduralEarthTexture();
+        earthMat.needsUpdate = true;
+      });
+
+      earthMat.emissiveMap = loadTexture("assets/earth/night_8k.jpg", "night", true, () => {
+        earthMat.emissiveMap = null;
+        earthMat.emissiveIntensity = 0.0;
+        earthMat.needsUpdate = true;
+      });
+
+      earthMat.bumpMap = loadTexture("assets/earth/bump_8k.jpg", "bump", false, () => {
+        earthMat.bumpMap = null;
+        earthMat.needsUpdate = true;
+      });
+
+      const earthMesh = new THREE.Mesh(earthGeo, earthMat);
+      scene.add(earthMesh);
+
+      // Cloud layer
+      const cloudGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.01, 128, 128);
+      disposables.geometries.push(cloudGeo);
+
+      const cloudMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+        roughness: 1.0,
+        metalness: 0.0,
+      });
+      disposables.materials.push(cloudMat);
+
+      cloudMat.alphaMap = loadTexture("assets/earth/clouds_8k.png", "clouds", true, () => {
+        cloudMat.alphaMap = null;
+        cloudMat.opacity = 0.0;
+        cloudMat.needsUpdate = true;
+      });
+
+      const cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
+      scene.add(cloudMesh);
+
+      // Atmosphere rim (Fresnel ShaderMaterial)
+      const atmosGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.04, 128, 128);
+      disposables.geometries.push(atmosGeo);
+
+      const atmosMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(0.25, 0.6, 1.0) },
+        },
+        vertexShader: `
+          varying vec3 vNormal;
+          varying vec3 vViewDir;
+          void main() {
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            vNormal = normalize(normalMatrix * normal);
+            vViewDir = normalize(-mvPosition.xyz);
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          varying vec3 vNormal;
+          varying vec3 vViewDir;
+          void main() {
+            float fresnel = pow(1.0 - max(dot(-vNormal, vViewDir), 0.0), 3.2);
+            float intensity = fresnel * 0.75;
+            gl_FragColor = vec4(uColor, intensity);
+          }
+        `,
+        side: THREE.BackSide,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+      });
+      disposables.materials.push(atmosMat);
+
+      const atmosMesh = new THREE.Mesh(atmosGeo, atmosMat);
+      scene.add(atmosMesh);
+
+      // Starfield: 4000 points in shell radius 300-600
+      const starCount = 4000;
+      const starPositions = new Float32Array(starCount * 3);
+      for (let i = 0; i < starCount; i++) {
+        const radius = 300 + Math.random() * 300;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        starPositions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+        starPositions[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
+        starPositions[i * 3 + 2] = radius * Math.cos(phi);
+      }
+
+      const starGeo = new THREE.BufferGeometry();
+      starGeo.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
+      disposables.geometries.push(starGeo);
+
+      const starMat = new THREE.PointsMaterial({
+        color: 0xe2e8f0,
+        size: 0.6,
+        sizeAttenuation: true,
+        transparent: true,
+        opacity: 0.8,
+      });
+      disposables.materials.push(starMat);
+
+      const starPoints = new THREE.Points(starGeo, starMat);
+      scene.add(starPoints);
+
+      // Post-processing
+      const composer = new EffectComposer(renderer);
+      const renderPass = new RenderPass(scene, camera);
+      composer.addPass(renderPass);
+
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        0.5,
+        0.4,
+        0.85
+      );
+      composer.addPass(bloomPass);
+
+      // Animation state
+      const clock = new THREE.Clock();
+      let isRotating = true;
+      let elapsedRotationSeconds = 0;
+      let frameCount = 0;
+      let fpsAccum = 0;
+      let animationFrameId = 0;
+
+      function animate() {
+        animationFrameId = requestAnimationFrame(animate);
+        if (document.hidden) {
+          clock.getDelta();
+          return;
+        }
+
+        const delta = clock.getDelta();
+        if (isRotating) {
+          elapsedRotationSeconds += delta;
+          const siderealAngle = (elapsedRotationSeconds * Math.PI * 2) / SIDEREAL_DAY_SECONDS;
+          earthMesh.rotation.y = siderealAngle;
+          cloudMesh.rotation.y = siderealAngle * 1.25;
+        }
+
+        if (isDebug) {
+          frameCount += 1;
+          fpsAccum += delta;
+          if (fpsAccum >= 0.5) {
+            debugFpsEl.textContent = Math.round(frameCount / fpsAccum).toString();
+            frameCount = 0;
+            fpsAccum = 0;
+          }
+        }
+
+        controls.update();
+        composer.render();
+      }
+      animate();
+
+      // Resize handler
+      function onResize() {
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        camera.aspect = width / height;
+        camera.updateProjectionMatrix();
+
+        renderer.setPixelRatio(dpr);
+        renderer.setSize(width, height);
+        composer.setSize(width, height);
+        bloomPass.setSize(width, height);
+      }
+      window.addEventListener("resize", onResize);
+
+      // Keyboard accessibility: R resets camera, Space toggles rotation
+      function onKeyDown(event) {
+        if (event.code === "KeyR") {
+          camera.position.copy(INITIAL_CAMERA_POS);
+          controls.target.copy(ORIGIN);
+          controls.update();
+        } else if (event.code === "Space") {
+          event.preventDefault();
+          isRotating = !isRotating;
+        }
+      }
+      window.addEventListener("keydown", onKeyDown);
+
+      // Cleanup on pagehide
+      function onPageHide() {
+        cancelAnimationFrame(animationFrameId);
+        window.removeEventListener("resize", onResize);
+        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("pagehide", onPageHide);
+
+        controls.dispose();
+        composer.dispose();
+        disposables.geometries.forEach((g) => g.dispose());
+        disposables.materials.forEach((m) => m.dispose());
+        disposables.textures.forEach((t) => t.dispose());
+        renderer.dispose();
+      }
+      window.addEventListener("pagehide", onPageHide);
+    } catch (err) {
+      console.error("[ORBITGUARD AI] WebGL initialization failed:", err);
+      errorEl.style.display = "flex";
+    }
+  </script>
+</body>
+</html>
