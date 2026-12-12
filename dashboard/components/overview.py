@@ -72,13 +72,13 @@ def render_dataset_and_validation_tab(project_root: Path) -> None:
             color_discrete_sequence=["#38bdf8"],
         )
         fig.update_layout(height=340, margin=dict(l=20, r=20, t=40, b=20))
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width="stretch")
 
     st.markdown("#### Missingness by Column (Top 15)")
     missing_series = (df.isna().mean() * 100.0).sort_values(ascending=False).head(15)
     missing_df = missing_series.reset_index()
     missing_df.columns = ["Column", "Missing (%)"]
-    st.dataframe(missing_df, use_container_width=True, hide_index=True)
+    st.dataframe(missing_df, width="stretch", hide_index=True)
 
     st.markdown("#### Validation Report")
     report = _load_validation_report(project_root)

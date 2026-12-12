@@ -26,7 +26,7 @@ def render_dataframe_table(
         display_df = df.head(max_rows)
     else:
         display_df = df
-    st.dataframe(display_df, use_container_width=True, height=height, key=key)
+    st.dataframe(display_df, width="stretch", height=height, key=key)
 
 
 def render_key_value_table(
@@ -42,6 +42,6 @@ def render_key_value_table(
     rows = [{"Field": str(k), "Value": str(v)} for k, v in data.items()]
     st.dataframe(
         pd.DataFrame(rows),
-        use_container_width=True,
+        width="stretch",
         hide_index=True,
     )

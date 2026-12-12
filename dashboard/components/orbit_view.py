@@ -34,7 +34,7 @@ def render_orbit_controls(
     reset_camera = st.button(
         "🎯 Reset 3D Camera",
         key=f"{key_prefix}_reset_camera",
-        use_container_width=True,
+        width="stretch",
     )
     return {
         "show_orbits": show_orbits,

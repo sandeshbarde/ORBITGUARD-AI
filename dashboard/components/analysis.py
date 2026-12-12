@@ -62,7 +62,7 @@ def render_event_and_maneuver_tab() -> None:
             height=360,
             margin=dict(l=20, r=20, t=30, b=20),
         )
-        st.plotly_chart(fig_ev, use_container_width=True)
+        st.plotly_chart(fig_ev, width="stretch")
 
     with col_right:
         st.markdown("#### Hypothetical Maneuver Comparison")
@@ -78,6 +78,6 @@ def render_event_and_maneuver_tab() -> None:
             ]
         )
         scenarios["J(a)"] = cc * scenarios["Pc(a)"] + scenarios["Cm(a)"] + scenarios["Cmission(a)"]
-        st.dataframe(scenarios, use_container_width=True, hide_index=True)
+        st.dataframe(scenarios, width="stretch", hide_index=True)
         best_action = scenarios.loc[scenarios["J(a)"].idxmin(), "Action"]
         st.success(f"Lowest expected cost J(a): **{best_action}** (advisory only).")

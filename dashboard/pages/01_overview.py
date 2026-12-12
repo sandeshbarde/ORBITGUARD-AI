@@ -273,7 +273,7 @@ def main() -> None:
     left_col, right_col = st.columns([1.65, 1.0])
     with left_col:
         st.markdown('<div class="og-card"><div class="og-card-title"><span>🌍 3D Earth Conjunction View (Live)</span><span style="font-size:0.75rem;color:#38BDF8;">EV-109872 • TCA 00:18:42</span></div>', unsafe_allow_html=True)
-        st.plotly_chart(_build_3d_earth_figure(), use_container_width=True, config={"displayModeBar": False})
+        st.plotly_chart(_build_3d_earth_figure(), width="stretch", config={"displayModeBar": False})
         st.markdown("</div>", unsafe_allow_html=True)
 
     with right_col:
@@ -318,7 +318,7 @@ def main() -> None:
     b1, b2, b3 = st.columns([1.1, 1.2, 0.9])
     with b1:
         st.markdown('<div class="og-card"><div class="og-card-title"><span>📊 Risk Distribution (ESA Log-Risk)</span></div>', unsafe_allow_html=True)
-        st.plotly_chart(_build_risk_histogram(df), use_container_width=True, config={"displayModeBar": False})
+        st.plotly_chart(_build_risk_histogram(df), width="stretch", config={"displayModeBar": False})
         st.markdown("</div>", unsafe_allow_html=True)
 
     with b2:
@@ -331,7 +331,7 @@ def main() -> None:
                 {"Event ID": "EV-105875", "Object A": "73902", "Object B": "72811", "Miss (km)": 5.782, "Risk (log)": -11.08, "Status": "Low"},
             ]
         )
-        st.dataframe(events_df, use_container_width=True, hide_index=True, height=215)
+        st.dataframe(events_df, width="stretch", hide_index=True, height=215)
         st.markdown("</div>", unsafe_allow_html=True)
 
     with b3:

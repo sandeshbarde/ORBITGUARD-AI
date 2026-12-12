@@ -49,7 +49,7 @@ def render_plotly_chart(
     use_container_width: bool = True,
 ) -> None:
     """Render a Plotly figure in Streamlit."""
-    st.plotly_chart(fig, use_container_width=use_container_width, key=key)
+    st.plotly_chart(fig, width="stretch" if use_container_width else "content", key=key)
 
 
 def create_histogram_figure(

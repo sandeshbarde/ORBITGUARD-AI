@@ -72,7 +72,7 @@ def render_prediction_and_uncertainty_tab() -> None:
             height=330,
             margin=dict(l=20, r=20, t=40, b=20),
         )
-        st.plotly_chart(fig_unc, use_container_width=True)
+        st.plotly_chart(fig_unc, width="stretch")
 
     with col_right:
         expected_conf = np.linspace(0.1, 0.95, 10)
@@ -92,4 +92,4 @@ def render_prediction_and_uncertainty_tab() -> None:
             height=330,
             margin=dict(l=20, r=20, t=40, b=20),
         )
-        st.plotly_chart(fig_cal, use_container_width=True)
+        st.plotly_chart(fig_cal, width="stretch")

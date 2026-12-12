@@ -15,7 +15,7 @@ def render_sidebar_branding(
     """Render sidebar branding and optional aerospace logo."""
     with st.sidebar:
         if logo_path is not None and Path(logo_path).exists():
-            st.image(str(logo_path), use_container_width=True)
+            st.image(str(logo_path), width="stretch")
         st.markdown(
             f"""
             <div style="padding: 4px 0 8px 0;">
@@ -59,5 +59,5 @@ def render_refresh_controls(key_prefix: str = "sidebar") -> bool:
         return st.button(
             "🔄 Refresh Data & Models",
             key=f"{key_prefix}_refresh_btn",
-            use_container_width=True,
+            width="stretch",
         )
