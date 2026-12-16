@@ -355,6 +355,48 @@ class OrbitGuardService:
             "records": records,
         }
 
+    def _resolve_feature_vector(
+        self,
+        event_id: str | None,
+        features: dict[str, float],
+        model_id: str,
+    ) -> tuple[np.ndarray | None, list[str]]:
+        """Resolve UI event IDs into the registered model's feature order."""
+        definition = model_manager._definitions if hasattr(model_manager, "_definitions") else []
+        feature_names: list[str] = []
+        for item in definition:
+            if item.get("id") == model_id:
+                metadata_path = item["artifact"].parent / "metadata.json"
+                if metadata_path.is_file():
+                    try:
+                        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                        names = metadata.get("feature_names")
+                        if isinstance(names, list):
+                            feature_names = [str(name) for name in names]
+                    except (json.JSONDecodeError, OSError):
+                        pass
+                break
+
+        resolved = dict(features)
+        if event_id is not None and (not resolved or len(resolved) != len(feature_names)):
+            df = self._load_dataframe()
+            if df is not None and "event_id" in df.columns:
+                matches = df[df["event_id"].astype(str) == str(event_id)]
+                if not matches.empty:
+                    record = matches.iloc[0]
+                    for name in feature_names:
+                        value = record.get(name)
+                        if pd.notna(value):
+                            resolved[name] = float(value)
+
+        if not feature_names:
+            feature_names = list(resolved.keys())
+        vector = np.array(
+            [[float(resolved.get(name, 0.0)) for name in feature_names]],
+            dtype=np.float32,
+        )
+        return vector, feature_names
+
     def _load_model_artifact(self, model_name: str | None = None) -> tuple[Any | None, str | None]:
         if model_name in {None, "collision-risk", "collision_risk_prediction"}:
             registered_model = model_manager.get_loaded_model("collision-risk")
@@ -395,7 +437,13 @@ class OrbitGuardService:
             return resp
 
         try:
-            X = np.array([list(features.values())], dtype=float)
+            X, _ = self._resolve_feature_vector(
+                event_id,
+                features,
+                "collision-risk",
+            )
+            if X is None:
+                raise ValueError("Could not resolve model features.")
             tracked_model = (
                 resolved_name == "collision_risk_prediction"
                 and model_manager.get_loaded_model("collision-risk") is model
@@ -432,7 +480,7 @@ class OrbitGuardService:
             return resp
 
     def uncertainty(self, event_id: str | None, features: dict[str, float], confidence_level: float) -> dict[str, Any]:
-        model, resolved_name = self._load_model_artifact(None)
+        model = model_manager.get_loaded_model("bayesian-uncertainty")
         if model is None:
             return {
                 "status": "unavailable",
@@ -440,27 +488,67 @@ class OrbitGuardService:
                 "confidence_level": confidence_level,
                 "message": "Uncertainty estimation unavailable: no trained model artifact found.",
             }
-        return {
-            "status": "unavailable",
-            "event_id": event_id,
-            "confidence_level": confidence_level,
-            "message": f"Uncertainty wrapper not calibrated for model '{resolved_name}'.",
-        }
-
-    def ood_detect(self, event_id: str | None, features: dict[str, float]) -> dict[str, Any]:
-        ood_files = [p for p in self._available_model_files() if "ood" in p.stem.lower()]
-        if not ood_files:
+        X, _ = self._resolve_feature_vector(event_id, features, "bayesian-uncertainty")
+        if X is None:
             return {
                 "status": "unavailable",
                 "event_id": event_id,
-                "message": "No fitted OOD detector artifact found in models/.",
+                "confidence_level": confidence_level,
+                "message": "Uncertainty estimation unavailable: features could not be resolved.",
             }
-        return {
-            "status": "unavailable",
-            "event_id": event_id,
-            "detector_type": ood_files[0].stem,
-            "message": "OOD detector artifact is not loaded for online scoring.",
-        }
+        try:
+            unc = model.predict_with_uncertainty(X)
+            mean = unc["mean"]
+            epi = unc["epistemic_uncertainty"]
+            ale = unc["aleatoric_uncertainty"]
+            interval = unc["prediction_interval_90"]
+            return {
+                "status": "ok",
+                "event_id": event_id,
+                "mean_prediction": float(mean[0]),
+                "lower_bound": float(interval["lower"][0]),
+                "upper_bound": float(interval["upper"][0]),
+                "aleatoric_std": float(ale[0]) if ale is not None else None,
+                "epistemic_std": float(epi[0]),
+                "confidence_level": confidence_level,
+            }
+        except Exception as exc:
+            return {
+                "status": "unavailable",
+                "event_id": event_id,
+                "confidence_level": confidence_level,
+                "message": sanitize_text(f"Uncertainty inference failed: {exc}"),
+            }
+
+    def ood_detect(self, event_id: str | None, features: dict[str, float]) -> dict[str, Any]:
+        detector = model_manager.get_loaded_model("ood-detection")
+        if detector is None:
+            return {
+                "status": "unavailable",
+                "event_id": event_id,
+                "message": "No loaded OOD detector artifact found.",
+            }
+        X, _ = self._resolve_feature_vector(event_id, features, "ood-detection")
+        if X is None:
+            return {"status": "unavailable", "event_id": event_id, "message": "Could not resolve OOD features."}
+        try:
+            result = detector.detect(X)[0]
+            return {
+                "status": "ok",
+                "event_id": event_id,
+                "is_ood": bool(result["is_ood"]),
+                "ood_status": result["ood_status"],
+                "isolation_forest_score": float(result["anomaly_score"]),
+                "ood_score": float(result["anomaly_score"]),
+                "detector_type": "IsolationForest",
+            }
+        except Exception as exc:
+            return {
+                "status": "unavailable",
+                "event_id": event_id,
+                "detector_type": "IsolationForest",
+                "message": sanitize_text(f"OOD inference failed: {exc}"),
+            }
 
     def list_models(self) -> dict[str, Any]:
         files = self._available_model_files()

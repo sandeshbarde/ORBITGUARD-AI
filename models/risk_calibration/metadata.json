@@ -1,0 +1,8 @@
+{
+  "model_name": "risk_calibration",
+  "version": "1.0",
+  "trained_at_utc": "2026-12-15T16:37:38.556794+00:00",
+  "method": "conformal",
+  "nominal_coverage": 0.9,
+  "n_calibration": 3572
+}

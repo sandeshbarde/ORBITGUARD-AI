@@ -75,6 +75,29 @@ class OODDetector:
             max_z_score=max_z,
         )
 
+    def detect(self, X: np.ndarray) -> list[dict[str, object]]:
+        """Return per-sample OOD status dictionaries for API/pipeline consumers."""
+        result = self.score(X)
+        statuses = []
+        for is_ood, anomaly_score, max_z in zip(
+            result.is_ood,
+            result.anomaly_score,
+            result.max_z_score,
+        ):
+            statuses.append(
+                {
+                    "ood_status": "HIGH_OOD" if bool(is_ood) else "IN_DISTRIBUTION",
+                    "is_ood": bool(is_ood),
+                    "anomaly_score": float(anomaly_score),
+                    "max_z_score": float(max_z),
+                }
+            )
+        return statuses
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        """Return binary OOD flags: 1 for OOD and 0 for in-distribution."""
+        return self.score(X).is_ood.astype(np.int8)
+
     def save(self, path: str | Path) -> Path:
         out_path = Path(path)
         out_path.parent.mkdir(parents=True, exist_ok=True)

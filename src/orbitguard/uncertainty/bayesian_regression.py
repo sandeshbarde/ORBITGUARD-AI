@@ -98,6 +98,21 @@ class BayesianRidgeUncertaintyRegressor:
         mean, _, _, _ = self.predict_decomposed(X)
         return mean
 
+    def predict_with_uncertainty(self, X: np.ndarray) -> dict[str, np.ndarray | dict[str, np.ndarray]]:
+        """Return the dictionary shape consumed by the model-serving pipeline."""
+        mean, epistemic_std, aleatoric_std, total_std = self.predict_decomposed(X)
+        z_90 = 1.645
+        lower = mean - z_90 * (total_std if total_std is not None else epistemic_std)
+        upper = mean + z_90 * (total_std if total_std is not None else epistemic_std)
+        return {
+            "predicted_log_risk": mean,
+            "mean": mean,
+            "epistemic_uncertainty": epistemic_std,
+            "aleatoric_uncertainty": aleatoric_std,
+            "total_uncertainty": total_std,
+            "prediction_interval_90": {"lower": lower, "upper": upper},
+        }
+
     def save(self, path: str | Path) -> Path:
         out = Path(path)
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -182,6 +197,23 @@ class BootstrapEnsembleUncertaintyRegressor:
     def predict(self, X: np.ndarray) -> np.ndarray:
         mean, _, _, _ = self.predict_decomposed(X)
         return mean
+
+    def predict_with_uncertainty(self, X: np.ndarray) -> dict[str, np.ndarray | dict[str, np.ndarray]]:
+        """Return the dictionary shape consumed by the model-serving pipeline."""
+        mean, epistemic_std, aleatoric_std, total_std = self.predict_decomposed(X)
+        z_90 = 1.645
+        uncertainty = total_std if total_std is not None else epistemic_std
+        return {
+            "predicted_log_risk": mean,
+            "mean": mean,
+            "epistemic_uncertainty": epistemic_std,
+            "aleatoric_uncertainty": aleatoric_std,
+            "total_uncertainty": total_std,
+            "prediction_interval_90": {
+                "lower": mean - z_90 * uncertainty,
+                "upper": mean + z_90 * uncertainty,
+            },
+        }
 
     def save(self, path: str | Path) -> Path:
         out = Path(path)

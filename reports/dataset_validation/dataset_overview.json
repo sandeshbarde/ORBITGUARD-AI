@@ -1,0 +1,25 @@
+{
+  "n_rows": 24484,
+  "n_cols": 103,
+  "n_unique_events": 2167,
+  "is_valid": true,
+  "n_columns_with_nulls": 50,
+  "n_columns_with_inf": 0,
+  "errors": [],
+  "warnings": [
+    "50 columns contain missing values (must be handled explicitly, never silently replaced)."
+  ],
+  "cdms_per_event": {
+    "min": 1,
+    "median": 14.0,
+    "mean": 11.298569450853714,
+    "max": 17
+  },
+  "risk_summary": {
+    "min": -30.0,
+    "median": -13.550059011226663,
+    "mean": -16.548473170030693,
+    "max": -1.5329841815615644,
+    "pct_high_risk_gt_neg5": 4.6765234438817185
+  }
+}

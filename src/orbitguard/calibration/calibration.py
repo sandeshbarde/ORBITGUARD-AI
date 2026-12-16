@@ -41,6 +41,10 @@ class RiskCalibrator:
             return self._isotonic.transform(yp)
         return yp
 
+    def transform(self, y_pred: Sequence[float]) -> np.ndarray:
+        """Alias for pipeline and registry compatibility."""
+        return self.calibrate_point(y_pred)
+
     def predict_interval(
         self,
         y_pred: Sequence[float],
